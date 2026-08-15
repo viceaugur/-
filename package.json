@@ -1,0 +1,14 @@
+{
+  "name": "qwen-qa",
+  "version": "1.0.0",
+  "description": "一个简单的 AI 问答小项目，接入通义千问（DashScope），后端代理 + 流式输出",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2"
+  }
+}

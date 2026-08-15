@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>鹅步的AI问答</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Microsoft YaHei", sans-serif;
+        background: #f5f6f8;
+        color: #1a1a1a;
+        height: 100vh; /* 老浏览器回退 */
+        height: 100dvh; /* 动态视口高度：手机地址栏收起/展开都能算对 */
+        overflow: hidden; /* 只让聊天区滚动，页面本身不滚 */
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        padding: 16px 20px;
+        background: #1e3a8a; /* 高档深蓝色背景 */
+        border-bottom: 1px solid #e5e7eb;
+        font-size: 16px;
+        font-weight: 600;
+        color: #fff; /* 蓝底白字 */
+        letter-spacing: 0.5px;
+        text-align: center; /* 标题文字居中 */
+        flex-shrink: 0;
+      }
+      #chat {
+        flex: 1;
+        min-height: 0; /* 允许在 flex 布局里正确收缩并滚动 */
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .msg {
+        max-width: 760px;
+        width: fit-content;
+        padding: 12px 16px;
+        border-radius: 12px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .msg.user {
+        align-self: flex-end;
+        background: #2563eb;
+        color: #fff;
+        border-bottom-right-radius: 4px;
+      }
+      .msg.assistant {
+        align-self: flex-start;
+        background: #fff;
+        border: 1px solid #e5e7eb;
+        border-bottom-left-radius: 4px;
+      }
+      .msg.assistant.error {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #b91c1c;
+      }
+      .cursor::after {
+        content: "▋";
+        animation: blink 1s steps(1) infinite;
+        opacity: 0.5;
+      }
+      @keyframes blink {
+        50% {
+          opacity: 0;
+        }
+      }
+      footer {
+        /* 底部额外加上 iPhone 安全区，避免输入框被小白条盖住 */
+        padding: 12px 20px calc(16px + env(safe-area-inset-bottom));
+        background: #fff;
+        border-top: 1px solid #e5e7eb;
+        flex-shrink: 0;
+      }
+      .input-row {
+        max-width: 800px;
+        margin: 0 auto;
+        display: flex;
+        gap: 10px;
+        align-items: flex-end;
+      }
+      textarea {
+        flex: 1;
+        resize: none;
+        border: 1px solid #d1d5db;
+        border-radius: 10px;
+        padding: 12px 14px;
+        font: inherit;
+        line-height: 1.5;
+        max-height: 160px;
+        outline: none;
+      }
+      textarea:focus {
+        border-color: #2563eb;
+      }
+      button {
+        background: #2563eb;
+        color: #fff;
+        border: none;
+        border-radius: 10px;
+        padding: 12px 22px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      button:disabled {
+        background: #9ca3af;
+        cursor: not-allowed;
+      }
+      .hint {
+        max-width: 800px;
+        margin: 8px auto 0;
+        font-size: 12px;
+        color: #9ca3af;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <header>鹅步的AI问答</header>
+
+    <div id="chat"></div>
+
+    <footer>
+      <div class="input-row">
+        <textarea
+          id="input"
+          rows="1"
+          placeholder="输入你的问题，Enter 发送，Shift+Enter 换行"
+        ></textarea>
+        <button id="send">发送</button>
+      </div>
+      <div class="hint">回复由 AI 生成，仅供参考</div>
+    </footer>
+
+    <script>
+      const chatEl = document.getElementById("chat");
+      const inputEl = document.getElementById("input");
+      const sendBtn = document.getElementById("send");
+
+      // 保存完整对话历史，随每次请求发给后端
+      const history = [];
+      let loading = false;
+
+      // 自动调整输入框高度
+      inputEl.addEventListener("input", () => {
+        inputEl.style.height = "auto";
+        inputEl.style.height = inputEl.scrollHeight + "px";
+      });
+
+      inputEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          send();
+        }
+      });
+      sendBtn.addEventListener("click", send);
+
+      function addMessage(role, text = "") {
+        const el = document.createElement("div");
+        el.className = "msg " + role;
+        el.textContent = text;
+        chatEl.appendChild(el);
+        chatEl.scrollTop = chatEl.scrollHeight;
+        return el;
+      }
+
+      async function send() {
+        const text = inputEl.value.trim();
+        if (!text || loading) return;
+
+        loading = true;
+        sendBtn.disabled = true;
+
+        inputEl.value = "";
+        inputEl.style.height = "auto";
+
+        addMessage("user", text);
+        history.push({ role: "user", content: text });
+
+        const replyEl = addMessage("assistant");
+        replyEl.classList.add("cursor");
+        let reply = "";
+
+        try {
+          const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ messages: history }),
+          });
+
+          if (!res.ok || !res.body) {
+            throw new Error("请求失败: " + res.status);
+          }
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith("data:")) continue;
+
+              const data = trimmed.slice(5).trim();
+              if (data === "[DONE]") continue;
+
+              const json = JSON.parse(data);
+              if (json.error) throw new Error(json.error);
+              if (json.delta) {
+                reply += json.delta;
+                replyEl.textContent = reply;
+                chatEl.scrollTop = chatEl.scrollHeight;
+              }
+            }
+          }
+
+          history.push({ role: "assistant", content: reply });
+        } catch (err) {
+          replyEl.classList.add("error");
+          replyEl.textContent = "出错了：" + err.message;
+        } finally {
+          replyEl.classList.remove("cursor");
+          loading = false;
+          sendBtn.disabled = false;
+          inputEl.focus();
+        }
+      }
+    </script>
+  </body>
+</html>
